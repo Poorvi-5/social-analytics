@@ -1,0 +1,15 @@
+# secrets
+config.py
+*.session
+*.session-journal
+
+# environment
+venv/
+__pycache__/
+*.pyc
+
+# poora data folder (bade datasets, database, generated html)
+data/
+*.csv
+*.zip
+*.db
