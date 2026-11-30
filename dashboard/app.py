@@ -16,14 +16,44 @@ from analysis.trends import clean, build_daily_counts, rising_terms, predict_ris
 from analysis.demographics import load as load_demo, language_profile, hourly_activity, interest_profile
 from analysis.spread import reply_transitions, sentiment_graph
 
-st.set_page_config(page_title="Social Media Analytics", layout="wide")
-st.title("AI-Driven Social Media Analytics Framework")
+st.set_page_config(page_title="SocioTrac", layout="wide")
+st.title("SocioTrac: An AI-Driven Social Media Analytics Platform")
 
 EMOTION_MAP = {"fear": "anxiety", "joy": "excitement", "surprise": "excitement"}
 SENT_COLORS = {"negative": "#e74c3c", "neutral": "#95a5a6", "positive": "#2ecc71"}
 STANCE_COLORS = {"support": "#2ecc71", "against": "#e74c3c", "neutral": "#95a5a6"}
 PALETTE = ["#e74c3c", "#3498db", "#2ecc71", "#f39c12", "#9b59b6",
            "#1abc9c", "#e67e22", "#34495e", "#fd79a8", "#00b894"]
+
+
+# ---------------- Helpers ----------------
+def dl(label, frame, filename):
+    """CSV download button (utf-8-sig, taaki Excel mein emoji/Hindi sahi dikhe)."""
+    st.download_button(
+        label,
+        frame.to_csv(index=False).encode("utf-8-sig"),
+        file_name=filename,
+        mime="text/csv",
+        key=filename,
+    )
+
+
+def show_graph(net, path=None):
+    net.set_options("""
+    {
+      "physics": {
+        "solver": "forceAtlas2Based",
+        "forceAtlas2Based": {
+          "gravitationalConstant": -60,
+          "springLength": 120,
+          "centralGravity": 0.02
+        },
+        "stabilization": {"iterations": 250, "fit": true}
+      },
+      "interaction": {"hover": true}
+    }
+    """)
+    components.html(net.generate_html(), height=620, scrolling=False)
 
 
 # ---------------- Data loaders ----------------
@@ -87,12 +117,6 @@ def get_tg_network():
     return sentiment_graph(100)
 
 
-def show_graph(net, path):
-    net.write_html(path, open_browser=False)
-    with open(path, "r", encoding="utf-8") as f:
-        components.html(f.read(), height=620, scrolling=False)
-
-
 # ---------------- Sidebar ----------------
 df_all = load_data()
 if df_all.empty:
@@ -147,11 +171,20 @@ with tab_over:
         st.plotly_chart(px.bar(ec, x="emotion", y="count", color="emotion"),
                         use_container_width=True)
 
-        st.subheader("Posts per platform")
+    st.subheader("Posts per platform")
     pc = df["platform"].value_counts().reset_index()
     pc.columns = ["platform", "posts"]
     st.plotly_chart(px.bar(pc, x="platform", y="posts", color="platform"),
                     use_container_width=True)
+
+    st.markdown("**Reports (CSV)**")
+    r1, r2 = st.columns(2)
+    with r1:
+        dl("Download Sentiment Analysis Report (posts)", df, "sentiment_report_posts.csv")
+    with r2:
+        summary = (df.groupby(["platform", "sentiment"]).size()
+                   .reset_index(name="posts"))
+        dl("Download Sentiment Summary", summary, "sentiment_summary.csv")
 
 # ================= TAB 2: Sentiment & Emotion =================
 with tab_sent:
@@ -168,6 +201,7 @@ with tab_sent:
                 labels={"created_at": "Date", "count": ylabel}),
         use_container_width=True,
     )
+    dl("Download sentiment timeline (CSV)", sent_ts, "sentiment_timeline.csv")
 
     st.subheader("Emotions over time")
     emo_ts = (df.groupby([pd.Grouper(key="created_at", freq=freq), "emotion"])
@@ -179,6 +213,7 @@ with tab_sent:
                 labels={"created_at": "Date", "count": ylabel}),
         use_container_width=True,
     )
+    dl("Download emotion timeline (CSV)", emo_ts, "emotion_timeline.csv")
 
     st.subheader("Sarcasm over time")
     sarc = df.dropna(subset=["is_sarcastic"])
@@ -192,6 +227,7 @@ with tab_sent:
                     labels={"created_at": "Date", "sarcastic_pct": "Sarcastic %"}),
             use_container_width=True,
         )
+        dl("Download sarcasm timeline (CSV)", sarc_ts, "sarcasm_timeline.csv")
 
 # ================= TAB 3: Demographics =================
 with tab_demo:
@@ -204,10 +240,13 @@ with tab_demo:
             f"{len(demo_df):,} posts | {demo_df['user_id'].nunique():,} users | "
             "sirf aggregate, anonymized. 5 se kam users wali categories hide hain."
         )
+        lang = language_profile(demo_df)
+        intr = interest_profile(demo_df)
+        hourly = hourly_activity(demo_df)
+
         d1, d2 = st.columns(2)
         with d1:
             st.markdown("**Language**")
-            lang = language_profile(demo_df)
             if lang.empty:
                 st.info("Language data is platform ke liye nahi hai.")
             else:
@@ -215,15 +254,25 @@ with tab_demo:
                                 use_container_width=True)
         with d2:
             st.markdown("**Interests**")
-            intr = interest_profile(demo_df)
             if intr.empty:
                 st.info("Interest data kam hai.")
             else:
                 st.plotly_chart(px.bar(intr, x="interest", y="users", color="interest"),
                                 use_container_width=True)
         st.markdown("**Activity by hour (UTC)**")
-        st.plotly_chart(px.bar(hourly_activity(demo_df), x="hour_utc", y="posts"),
+        st.plotly_chart(px.bar(hourly, x="hour_utc", y="posts"),
                         use_container_width=True)
+
+        st.markdown("**Demographic Analysis Report (CSV)**")
+        e1, e2, e3 = st.columns(3)
+        with e1:
+            if not lang.empty:
+                dl("Download language profile", lang, f"demographics_language_{demo_platform}.csv")
+        with e2:
+            if not intr.empty:
+                dl("Download interest profile", intr, f"demographics_interests_{demo_platform}.csv")
+        with e3:
+            dl("Download hourly activity", hourly, f"demographics_hourly_{demo_platform}.csv")
 
 # ================= TAB 4: Trends =================
 with tab_trend:
@@ -235,6 +284,9 @@ with tab_trend:
         days = list(counts.index)
         sel_day = st.selectbox("Date chuno", days, index=len(days) - 1)
 
+        rising = rising_terms(counts, ppd, sel_day)
+        emerging = predict_rising(counts, ppd)
+
         t1, t2 = st.columns(2)
         with t1:
             st.markdown("**Top keywords (us din)**")
@@ -245,10 +297,17 @@ with tab_trend:
             st.plotly_chart(fig, use_container_width=True)
         with t2:
             st.markdown("**Rising keywords (pichle 7 din ke mukable)**")
-            st.dataframe(rising_terms(counts, ppd, sel_day), use_container_width=True)
+            st.dataframe(rising, use_container_width=True)
 
         st.markdown("**Predicted emerging keywords (pichle 7 din ka slope)**")
-        st.dataframe(predict_rising(counts, ppd), use_container_width=True)
+        st.dataframe(emerging, use_container_width=True)
+
+        st.markdown("**Trend Analysis Report (CSV)**")
+        f1, f2 = st.columns(2)
+        with f1:
+            dl("Download rising keywords", rising, f"trend_rising_{tr_platform}_{sel_day}.csv")
+        with f2:
+            dl("Download emerging keywords", emerging, f"trend_emerging_{tr_platform}.csv")
 
         st.markdown("**Keyword timeline**")
         kw = st.multiselect("Keywords chuno", list(counts.columns),
@@ -271,10 +330,10 @@ with tab_net:
     if stance_df.empty:
         st.info("Stance data nahi hai. python -m analysis.stance chalao.")
     else:
+        cs = stance_df["stance"].value_counts().reset_index()
+        cs.columns = ["stance", "posts"]
         s1, s2 = st.columns(2)
         with s1:
-            cs = stance_df["stance"].value_counts().reset_index()
-            cs.columns = ["stance", "posts"]
             st.plotly_chart(px.bar(cs, x="stance", y="posts", color="stance",
                                    color_discrete_map=STANCE_COLORS),
                             use_container_width=True)
@@ -284,6 +343,7 @@ with tab_net:
             st.plotly_chart(px.line(sts, x="created_at", y="posts", color="stance",
                                     color_discrete_map=STANCE_COLORS, markers=True),
                             use_container_width=True)
+        dl("Download stance summary (CSV)", cs, "stance_summary.csv")
 
     st.markdown("**How sentiment spreads (reply chains)**")
     matrix, agreement, chance = reply_transitions()
@@ -299,6 +359,7 @@ with tab_net:
                       labels=dict(x="Reply sentiment", y="Parent sentiment", color="%")),
             use_container_width=True,
         )
+        dl("Download sentiment spread matrix (CSV)", matrix.reset_index(), "sentiment_spread_matrix.csv")
 
     H2, pr2, avg2 = get_tg_network()
     if H2 is None:
@@ -315,13 +376,14 @@ with tab_net:
                           color=color, title=f"avg sentiment: {v:.2f}")
         for u, v in H2.edges:
             net2.add_edge(u, v)
-        show_graph(net2, "data/network_sentiment.html")
+        show_graph(net2)
 
         st.markdown("**Top influencers (Telegram, PageRank)**")
         top_tg = (pd.Series(pr2).sort_values(ascending=False).head(10)
                   .reset_index())
         top_tg.columns = ["user (anonymized)", "pagerank"]
         st.dataframe(top_tg, use_container_width=True)
+        dl("Download Telegram influencers (CSV)", top_tg, "network_influencers_telegram.csv")
 
     st.divider()
     st.subheader("X: @mention network (Sentiment140)")
@@ -331,6 +393,7 @@ with tab_net:
     m2.metric("Mention connections", f"{n_edges:,}")
     st.markdown("**Top influencers (PageRank)**")
     st.dataframe(inf_table, use_container_width=True)
+    dl("Download X influencers (CSV)", inf_table, "network_influencers_x.csv")
     if H.number_of_nodes() > 0:
         net = Network(height="600px", width="100%", directed=True,
                       bgcolor="#0e1117", font_color="white", cdn_resources="in_line")
@@ -341,4 +404,4 @@ with tab_net:
                          title=f"{node}\nPageRank: {pr[node]:.5f}")
         for u, v in H.edges:
             net.add_edge(u, v)
-        show_graph(net, "data/network.html")
+        show_graph(net)
