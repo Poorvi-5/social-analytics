@@ -3,7 +3,7 @@ import pandas as pd
 
 sys.stdout.reconfigure(errors="replace")
 
-PATH = "data/eval_sample.csv"
+PATH = sys.argv[1] if len(sys.argv) > 1 else "data/eval_sample.csv"
 df = pd.read_csv(PATH, encoding="utf-8-sig", dtype=str).fillna("")
 
 MAP = {"p": "positive", "n": "negative", "u": "neutral"}
